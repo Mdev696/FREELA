@@ -23,12 +23,20 @@
                 <select id="pais">
                     <option value="br">Brasil</option>
                     <option value="us">Estados Unidos</option>
+                    <option value="todos">Todos os países</option>
                 </select>
                 <select id="estado"></select>
                 <select id="tipo"></select>
                 <select id="area">
                     <option value="dev">Desenvolvimento</option>
                     <option value="ti">Suporte de TI</option>
+                    <option value="todos">Todas as áreas</option>
+                </select>
+                <select id="nivel" aria-label="Nível das vagas">
+                    <option value="todos">Todos os níveis (vagas)</option>
+                    <option value="junior" selected>Júnior</option>
+                    <option value="pleno">Pleno</option>
+                    <option value="senior">Sênior</option>
                 </select>
                 <button value="empresas">Buscar empresas</button>
                 <button value="vagas">Buscar vagas</button>
@@ -55,9 +63,33 @@
         function link(texto, href, pai) { const a = el('a', texto, pai); a.href = href; a.target = '_blank'; a.rel = 'noopener'; }
         function preencher() {
             const p = $('pais').value;
-            $('estado').replaceChildren(...estados[p].split(',').map(n => new Option(n)));
-            $('tipo').replaceChildren(...tipos[p].map(n => new Option(n)));
-            if (p === 'br') $('estado').value = 'Rio de Janeiro';
+            $('estado').replaceChildren(new Option('Todos'), ...(p === 'todos' ? [] : estados[p].split(',').map(n => new Option(n))));
+            $('tipo').replaceChildren(new Option('Todos'), ...(p === 'todos' ? [] : tipos[p].map(n => new Option(n))));
+        }
+        async function api(rota, params) {
+            const { data } = await db.auth.getSession();
+            const r = await fetch(`/api/${rota}?` + new URLSearchParams(params), { headers: { Authorization: `Bearer ${data.session.access_token}` } });
+            const d = await r.json();
+            if (!r.ok) throw new Error(d.erro);
+            return d;
+        }
+        async function contatar(e, msg) {
+            const zap = n => `https://wa.me/${n}?text=${encodeURIComponent(msg)}`;
+            const tel = (e.telefone || '').replace(/[^\d+]/g, '');
+            const n = tel.replace(/\D/g, '').replace(/^55(?=\d{11}$)/, '');
+            if (e.pais !== 'us' && n.length === 11 && n[2] === '9') return window.open(zap('55' + n), '_blank');
+            const aba = window.open('', '_blank');
+            const ir = url => aba ? (aba.location = url) : (location.href = url);
+            $('aviso').textContent = 'Procurando contato...';
+            let c = {};
+            if (e.site) try { c = await api('contato', { site: e.site }); } catch { }
+            $('aviso').textContent = '';
+            if (c.whatsapp) return ir(zap(c.whatsapp));
+            if (!c.email && !tel && e.site) return ir(e.site);
+            aba?.close();
+            if (c.email) location.href = `mailto:${c.email}?subject=${encodeURIComponent(e.pais === 'us' ? 'Proposal' : 'Proposta')}&body=${encodeURIComponent(msg)}`;
+            else if (tel) location.href = `tel:${tel}`;
+            else $('aviso').textContent = 'Nenhum meio de contato encontrado.';
         }
         function empresas(lista) {
             $('lista').textContent = '';
@@ -69,8 +101,7 @@
                 const us = e.pais === 'us';
                 const msg = us ? `Hello! I'm Max, a full stack developer and IT support technician from Brazil. May I send ${e.nome} a proposal?`
                     : `Olá! Sou o Max, desenvolvedor full stack e técnico de suporte. Posso enviar uma proposta para a ${e.nome}?`;
-                let n = (e.telefone || '').replace(/\D/g, '').replace(/^55(?=\d{11}$)/, '');
-                if (!us && n.length === 11 && n[2] === '9') link('WhatsApp', `https://wa.me/55${n}?text=${encodeURIComponent(msg)}`, c);
+                el('button', 'Contatar', c).onclick = () => contatar(e, msg);
                 if (e.site) link('Site', e.site, c);
                 link('Mapa', 'https://www.google.com/maps/search/?' + new URLSearchParams({ api: 1, query: `${e.nome} ${e.endereco || ''}` }), c);
                 const copiar = el('button', 'Copiar mensagem', c);
@@ -112,15 +143,13 @@
             const pais = $('pais').value;
             $('aviso').textContent = 'Buscando...'; $('lista').textContent = '';
             try {
-                const { data } = await db.auth.getSession();
-                const r = await fetch(`/api/${rota}?` + new URLSearchParams({ pais, estado: $('estado').value, termo: $('tipo').value, area: $('area').value }),
-                    { headers: { Authorization: `Bearer ${data.session.access_token}` } });
-                const d = await r.json();
-                if (!r.ok) throw new Error(d.erro);
+                const paises = pais === 'todos' ? ['br', 'us'] : [pais];
+                const listas = await Promise.all(paises.map(async p => (await api(rota, { pais: p, estado: $('estado').value, termo: $('tipo').value, area: $('area').value, nivel: $('nivel').value })).map(x => ({ ...x, pais: p }))));
+                const d = listas.flat();
                 if (rota === 'vagas') return vagas(d);
                 const salvos = await db.from('contatos').select('place_id,status');
                 const status = Object.fromEntries((salvos.data || []).map(x => [x.place_id, x.status]));
-                itens = d.map(e => ({ ...e, pais, status: status[e.place_id] }));
+                itens = d.map(e => ({ ...e, status: status[e.place_id] }));
                 empresas(itens);
             } catch (e) { $('aviso').textContent = e.message; }
         };
