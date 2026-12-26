@@ -73,7 +73,6 @@
 <body>
     <h1>Radar de freelas</h1>
     <form id="form">
-        <input id="senha" type="password" placeholder="Sua senha" required>
         <select id="area">
             <option value="dev">Desenvolvimento</option>
             <option value="ti">Suporte, montagem e manutenção</option>
@@ -96,10 +95,10 @@
             ti: n => `Olá! Trabalho com suporte de TI, montagem e manutenção de computadores. A ${n} precisa de apoio? Posso enviar uma proposta?`
         };
 
-        async function pedir(url, opts = {}) {
+        async function pedir(url) {
             let r, dados;
             try {
-                r = await fetch(url, { ...opts, headers: { ...opts.headers, 'x-senha': encodeURIComponent($('senha').value) } });
+                r = await fetch(url);
                 dados = await r.json();
             } catch {
                 throw new Error('O servidor não respondeu como esperado. Confira o deploy na Vercel.');
@@ -150,27 +149,19 @@
                 criar('h2', e.nome, card);
                 criar('div', e.endereco, card);
                 criar('div', `${e.telefone || 'Sem telefone'}, ${e.site ? 'tem site' : 'sem site'}`, card);
-                const num = (e.telefone || '').replace(/\D/g, '');
+                const num = (e.telefone || '').replace(/\D/g, '').replace(/^55(?=\d{11}$)/, '');
                 if (num.length === 11 && num[2] === '9')
                     link('Chamar no WhatsApp', `https://wa.me/55${num}?text=${encodeURIComponent(mensagens[$('area').value](e.nome))}`, card);
                 if (e.site) link('Ver site e procurar e-mail', e.site, card);
                 link('Ver no Google Maps', e.mapa, card);
                 const sel = criar('select', '', card);
                 for (const s of ['novo', 'contatado', 'respondeu', 'fechado', 'não contatar']) criar('option', s, sel);
-                sel.value = e.status;
-                sel.onchange = async () => {
-                    try {
-                        await pedir('/api/status', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: e.id, status: sel.value }) });
-                        e.status = sel.value;
-                    } catch (erro) {
-                        sel.value = e.status;
-                        alert(erro.message);
-                    }
-                };
+                sel.value = localStorage.getItem(e.id) || 'novo';
+                sel.onchange = () => localStorage.setItem(e.id, sel.value);
             }
         }
 
-        $('buscarVagas').onclick = () => $('senha').reportValidity() && $('cidade').reportValidity() && vagas();
+        $('buscarVagas').onclick = () => $('cidade').reportValidity() && vagas();
         $('semSite').onchange = mostrar;
         $('form').onsubmit = async ev => {
             ev.preventDefault();
