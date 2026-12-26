@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="pt-BR">
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Radar de freelas</title>
+    <style>
+        :root {
+            color-scheme: light dark;
+            --fundo: light-dark(#eef3f2, #10201f);
+            --caixa: light-dark(#fff, #19302e);
+            --texto: light-dark(#132b29, #e4f0ee);
+            --cor: light-dark(#006d65, #5fd3c6)
+        }
+
+        body {
+            margin: 0 auto;
+            max-width: 760px;
+            padding: 24px 16px;
+            background: var(--fundo);
+            color: var(--texto);
+            font: 16px/1.5 system-ui, sans-serif
+        }
+
+        h1 {
+            color: var(--cor);
+            margin: 0 0 16px
+        }
+
+        form {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px
+        }
+
+        input,
+        select,
+        button {
+            font: inherit;
+            padding: 9px;
+            border: 1px solid var(--cor);
+            border-radius: 6px;
+            background: var(--caixa);
+            color: var(--texto)
+        }
+
+        button {
+            background: var(--cor);
+            color: var(--fundo);
+            cursor: pointer
+        }
+
+        article {
+            background: var(--caixa);
+            border-left: 4px solid var(--cor);
+            padding: 12px 16px;
+            margin: 12px 0
+        }
+
+        h2 {
+            font-size: 1.1rem;
+            margin: 0
+        }
+
+        a {
+            color: var(--cor);
+            margin-right: 14px
+        }
+    </style>
+</head>
+
+<body>
+    <h1>Radar de freelas</h1>
+    <form id="form">
+        <input id="senha" type="password" placeholder="Sua senha" required>
+        <select id="area">
+            <option value="dev">Desenvolvimento</option>
+            <option value="ti">Suporte, montagem e manutenção</option>
+        </select>
+        <input id="termo" placeholder="Tipo de negócio" required>
+        <input id="cidade" placeholder="Cidade e estado" required>
+        <label><input type="checkbox" id="semSite"> Só sem site</label>
+        <button>Buscar empresas</button>
+        <button type="button" id="buscarVagas">Buscar vagas</button>
+    </form>
+    <div id="vagas"></div>
+    <p id="aviso"></p>
+    <div id="lista"></div>
+
+    <script>
+        const $ = id => document.getElementById(id);
+        let empresas = [];
+        const mensagens = {
+            dev: n => `Olá! Sou desenvolvedor full stack e posso ajudar a ${n} com site ou sistema. Posso enviar uma proposta?`,
+            ti: n => `Olá! Trabalho com suporte de TI, montagem e manutenção de computadores. A ${n} precisa de apoio? Posso enviar uma proposta?`
+        };
+
+        async function pedir(url, opts = {}) {
+            let r, dados;
+            try {
+                r = await fetch(url, { ...opts, headers: { ...opts.headers, 'x-senha': encodeURIComponent($('senha').value) } });
+                dados = await r.json();
+            } catch {
+                throw new Error('O servidor não respondeu como esperado. Confira o deploy na Vercel.');
+            }
+            if (!r.ok) throw new Error(dados.erro);
+            return dados;
+        }
+
+        function criar(tag, texto, pai) {
+            const el = document.createElement(tag);
+            if (texto) el.textContent = texto;
+            pai.append(el);
+            return el;
+        }
+
+        function link(texto, href, pai) {
+            const a = criar('a', texto, pai);
+            a.href = href;
+            a.target = '_blank';
+            a.rel = 'noopener';
+        }
+
+        async function vagas() {
+            const caixa = $('vagas');
+            caixa.textContent = 'Buscando vagas...';
+            try {
+                const dados = await pedir('/api/vagas?' + new URLSearchParams({ area: $('area').value, cidade: $('cidade').value }));
+                caixa.textContent = dados.length ? 'Vagas encontradas' : 'Nenhuma vaga encontrada para essa cidade.';
+                for (const v of dados) {
+                    const card = criar('article', '', caixa);
+                    criar('h2', v.titulo, card);
+                    criar('div', [v.empresa, v.local, v.quando || 'data não informada'].filter(Boolean).join(', '), card);
+                    criar('p', v.texto, card).style.whiteSpace = 'pre-line';
+                    if (v.candidatar) link('Candidatar-se', v.candidatar, card);
+                }
+            } catch (e) {
+                caixa.textContent = e.message;
+            }
+        }
+
+        function mostrar() {
+            const lista = $('lista');
+            lista.textContent = '';
+            const filtradas = empresas.filter(e => !$('semSite').checked || !e.site);
+            $('aviso').textContent = filtradas.length ? `${filtradas.length} empresas` : 'Nenhuma empresa para mostrar.';
+            for (const e of filtradas) {
+                const card = criar('article', '', lista);
+                criar('h2', e.nome, card);
+                criar('div', e.endereco, card);
+                criar('div', `${e.telefone || 'Sem telefone'}, ${e.site ? 'tem site' : 'sem site'}`, card);
+                const num = (e.telefone || '').replace(/\D/g, '');
+                if (num.length === 11 && num[2] === '9')
+                    link('Chamar no WhatsApp', `https://wa.me/55${num}?text=${encodeURIComponent(mensagens[$('area').value](e.nome))}`, card);
+                if (e.site) link('Ver site e procurar e-mail', e.site, card);
+                link('Ver no Google Maps', e.mapa, card);
+                const sel = criar('select', '', card);
+                for (const s of ['novo', 'contatado', 'respondeu', 'fechado', 'não contatar']) criar('option', s, sel);
+                sel.value = e.status;
+                sel.onchange = async () => {
+                    try {
+                        await pedir('/api/status', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: e.id, status: sel.value }) });
+                        e.status = sel.value;
+                    } catch (erro) {
+                        sel.value = e.status;
+                        alert(erro.message);
+                    }
+                };
+            }
+        }
+
+        $('buscarVagas').onclick = () => $('senha').reportValidity() && $('cidade').reportValidity() && vagas();
+        $('semSite').onchange = mostrar;
+        $('form').onsubmit = async ev => {
+            ev.preventDefault();
+            $('lista').textContent = '';
+            $('aviso').textContent = 'Buscando...';
+            try {
+                empresas = await pedir('/api/buscar?' + new URLSearchParams({ termo: $('termo').value, cidade: $('cidade').value }));
+                mostrar();
+            } catch (e) {
+                $('aviso').textContent = e.message;
+            }
+        };
+    </script>
+</body>
+
+</html>
