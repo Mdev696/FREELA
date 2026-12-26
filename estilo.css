@@ -1,0 +1,96 @@
+:root {
+    --fundo: #f3f5f8;
+    --caixa: #fff;
+    --texto: #172033;
+    --marca: #14284b;
+    --ouro: #9a7422
+}
+
+* {
+    box-sizing: border-box
+}
+
+body {
+    margin: 0;
+    background: var(--fundo);
+    color: var(--texto);
+    font: 16px/1.55 system-ui, sans-serif
+}
+
+header {
+    background: var(--marca);
+    color: #fff;
+    padding: 16px;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 8px;
+    border-bottom: 4px solid var(--ouro)
+}
+
+header a {
+    color: #fff;
+    margin-left: 14px
+}
+
+main {
+    max-width: 980px;
+    margin: auto;
+    padding: 16px
+}
+
+.filtros {
+    display: grid;
+    gap: 10px;
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr))
+}
+
+input,
+select,
+button {
+    font: inherit;
+    padding: 10px;
+    border: 1px solid #c5ccd8;
+    border-radius: 4px;
+    background: #fff;
+    color: var(--texto);
+    min-width: 0
+}
+
+button {
+    background: var(--marca);
+    color: #fff;
+    cursor: pointer
+}
+
+article,
+section {
+    background: var(--caixa);
+    padding: 14px 18px;
+    margin: 12px 0;
+    border-left: 4px solid var(--ouro);
+    overflow-wrap: anywhere
+}
+
+h2 {
+    font-size: 1.1rem;
+    margin: 0 0 6px;
+    color: var(--marca)
+}
+
+article a {
+    margin-right: 14px;
+    color: var(--marca)
+}
+
+[hidden] {
+    display: none !important
+}
+
+@media print {
+
+    header,
+    button {
+        display: none
+    }
+}
