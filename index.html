@@ -38,8 +38,20 @@
                     <option value="pleno">Pleno</option>
                     <option value="senior">Sênior</option>
                 </select>
+                <select id="contrato">
+                    <option value="todos">Todos os contratos</option>
+                    <option value="clt">CLT</option>
+                    <option value="pj">PJ</option>
+                    <option value="freela">Freelancer</option>
+                </select>
+                <select id="modo">
+                    <option value="todos">Remoto, híbrido e presencial</option>
+                    <option value="remoto">Remoto</option>
+                    <option value="hibrido">Híbrido</option>
+                    <option value="presencial">Presencial</option>
+                </select>
                 <button value="empresas">Buscar empresas</button>
-                <button value="vagas">Buscar vagas</button>
+                <button value="vagas" id="btnVagas">Buscar vagas</button>
                 <button type="button" id="meus">Meus contatos</button>
             </form>
             <label><input type="checkbox" id="semSite"> Só empresas sem site</label>
@@ -117,13 +129,27 @@
                 };
             }
         }
+        const campos = ['pais', 'estado', 'tipo', 'area', 'nivel', 'contrato', 'modo'];
+        let atualizou = false;
+        function atualizar() {
+            const u = JSON.parse(localStorage.getItem('ultima') || 'null');
+            if (atualizou || !u || Date.now() - u.quando < 86400000) return;
+            atualizou = true;
+            $('pais').value = u.filtros.pais;
+            preencher();
+            campos.forEach(id => $(id).value = u.filtros[id]);
+            $('busca').requestSubmit($('btnVagas'));
+        }
         function vagas(lista) {
+            const vistas = JSON.parse(localStorage.getItem('vistas') || '[]');
             $('lista').textContent = '';
-            $('aviso').textContent = `${lista.length} vaga(s)`;
+            const chave = v => `${v.titulo}|${v.empresa}`;
+            $('aviso').textContent = `${lista.length} vaga(s), consultadas em ${new Date().toLocaleString('pt-BR')}`;
+            localStorage.setItem('vistas', JSON.stringify([...new Set([...lista.map(chave), ...vistas])].slice(0, 500)));
             for (const v of lista) {
                 const c = el('article', '', $('lista'));
-                el('h2', v.titulo, c);
-                el('div', [v.empresa, v.local, v.quando || 'data não informada'].filter(Boolean).join(', '), c);
+                el('h2', (vistas.includes(chave(v)) ? '' : 'NOVA · ') + v.titulo, c);
+                el('div', [v.empresa, v.local, v.tipo, v.quando || 'data não informada'].filter(Boolean).join(', '), c);
                 el('p', v.texto, c).style.whiteSpace = 'pre-line';
                 if (v.link) link('Candidatar-se', v.link, c);
             }
@@ -144,9 +170,13 @@
             $('aviso').textContent = 'Buscando...'; $('lista').textContent = '';
             try {
                 const paises = pais === 'todos' ? ['br', 'us'] : [pais];
-                const listas = await Promise.all(paises.map(async p => (await api(rota, { pais: p, estado: $('estado').value, termo: $('tipo').value, area: $('area').value, nivel: $('nivel').value })).map(x => ({ ...x, pais: p }))));
+                const listas = await Promise.all(paises.map(async p => (await api(rota, { pais: p, estado: $('estado').value, termo: $('tipo').value, area: $('area').value, nivel: $('nivel').value, contrato: $('contrato').value, modo: $('modo').value })).map(x => ({ ...x, pais: p }))));
                 const d = listas.flat();
-                if (rota === 'vagas') return vagas(d);
+                if (rota === 'vagas') {
+                    const filtros = Object.fromEntries(campos.map(id => [id, $(id).value]));
+                    localStorage.setItem('ultima', JSON.stringify({ filtros, quando: Date.now() }));
+                    return vagas(d);
+                }
                 const salvos = await db.from('contatos').select('place_id,status');
                 const status = Object.fromEntries((salvos.data || []).map(x => [x.place_id, x.status]));
                 itens = d.map(e => ({ ...e, status: status[e.place_id] }));
@@ -161,7 +191,7 @@
         preencher();
         fetch('/api/config').then(r => r.json()).then(c => {
             db = supabase.createClient(c.url, c.key);
-            db.auth.onAuthStateChange((_, s) => sessao(s));
+            db.auth.onAuthStateChange((_, s) => { sessao(s); if (s) setTimeout(atualizar); });
         }).catch(() => $('aviso').textContent = 'Confira as variáveis do Supabase na Vercel.');
     </script>
 </body>
