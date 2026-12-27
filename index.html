@@ -27,6 +27,7 @@
                 </select>
                 <select id="estado"></select>
                 <select id="tipo"></select>
+                <input id="local" placeholder="Bairro ou cidade (opcional)">
                 <select id="area">
                     <option value="dev">Desenvolvimento</option>
                     <option value="ti">Suporte de TI</option>
@@ -85,6 +86,41 @@
             if (!r.ok) throw new Error(d.erro);
             return d;
         }
+        async function marcar(e, seletor) {
+            if (e.status && e.status !== 'novo') return;
+            const { place_id, nome, endereco, telefone, site, pais } = e;
+            const { error } = await db.from('contatos').upsert({ place_id, nome, endereco, telefone, site, pais, status: 'contatado' }, { onConflict: 'user_id,place_id' });
+            if (error) return alert('Não salvou: ' + error.message);
+            e.status = seletor.value = 'contatado';
+        }
+        function numero(e) {
+            const d = (e.telefone || '').replace(/\D/g, '');
+            return e.pais === 'us' ? d : d.replace(/^55(?=\d{10,11}$)/, '');
+        }
+        const celular = e => e.pais !== 'us' && numero(e).length === 11 && numero(e)[2] === '9';
+        const zap = (n, msg) => `https://wa.me/${n}?text=${encodeURIComponent(msg)}`;
+        async function canais(e, caixa, msg, seletor) {
+            caixa.textContent = 'Procurando contatos...';
+            let c = {};
+            if (e.site) try { c = await api('contato', { site: e.site }); } catch { }
+            caixa.textContent = '';
+            const n = numero(e);
+            const assunto = encodeURIComponent(e.pais === 'us' ? 'Proposal' : 'Proposta');
+            const lista = [];
+            if (celular(e)) lista.push(['WhatsApp', zap('55' + n, msg)]);
+            else if (e.pais !== 'us' && n.length === 10 && /[2-5]/.test(n[2])) lista.push(['WhatsApp (testar fixo)', zap('55' + n, msg)]);
+            if (c.whatsapp) lista.push(['WhatsApp do site', zap(c.whatsapp, msg)]);
+            if (c.email) lista.push(['E-mail: ' + c.email, `mailto:${c.email}?subject=${assunto}&body=${encodeURIComponent(msg)}`],
+                ['Teams (se tiver conta)', `https://teams.microsoft.com/l/chat/0/0?users=${encodeURIComponent(c.email)}&message=${encodeURIComponent(msg)}`]);
+            if (e.telefone) lista.push(['Ligar: ' + e.telefone, 'tel:' + e.telefone.replace(/[^\d+]/g, '')]);
+            for (const [nome, url] of Object.entries(c.redes || {})) if (url) lista.push([nome, 'https://' + url]);
+            if (e.site) lista.push(['Site', e.site]);
+            if (!lista.length) caixa.textContent = 'Nenhum meio de contato encontrado.';
+            for (const [nome, url] of lista) {
+                link(nome, url, caixa);
+                if (nome !== 'Site') caixa.lastChild.addEventListener('click', () => marcar(e, seletor));
+            }
+        }
         function mensagem(e) {
             if (e.pais === 'us') return `Hello! I'm Max. I build websites and systems, organize spreadsheets and provide tech support. May I send ${e.nome} a proposal?
 
@@ -103,24 +139,6 @@ Consigo ajudar vocês a:
 
 Se fizer sentido, me diz o que vocês mais estão precisando hoje que eu monto uma proposta certinha!`;
         }
-        async function contatar(e, msg) {
-            const zap = n => `https://wa.me/${n}?text=${encodeURIComponent(msg)}`;
-            const tel = (e.telefone || '').replace(/[^\d+]/g, '');
-            const n = tel.replace(/\D/g, '').replace(/^55(?=\d{11}$)/, '');
-            if (e.pais !== 'us' && n.length === 11 && n[2] === '9') return window.open(zap('55' + n), '_blank');
-            const aba = window.open('', '_blank');
-            const ir = url => aba ? (aba.location = url) : (location.href = url);
-            $('aviso').textContent = 'Procurando contato...';
-            let c = {};
-            if (e.site) try { c = await api('contato', { site: e.site }); } catch { }
-            $('aviso').textContent = '';
-            if (c.whatsapp) return ir(zap(c.whatsapp));
-            if (!c.email && !tel && e.site) return ir(e.site);
-            aba?.close();
-            if (c.email) location.href = `mailto:${c.email}?subject=${encodeURIComponent(e.pais === 'us' ? 'Proposal' : 'Proposta')}&body=${encodeURIComponent(msg)}`;
-            else if (tel) location.href = `tel:${tel}`;
-            else $('aviso').textContent = 'Nenhum meio de contato encontrado.';
-        }
         function empresas(lista) {
             $('lista').textContent = '';
             const f = lista.filter(e => !$('semSite').checked || !e.site);
@@ -129,13 +147,21 @@ Se fizer sentido, me diz o que vocês mais estão precisando hoje que eu monto u
                 const c = el('article', '', $('lista'));
                 el('h2', e.nome, c); el('div', e.endereco, c); el('div', e.telefone || 'Sem telefone', c);
                 const msg = mensagem(e);
-                el('button', 'Contatar', c).onclick = () => contatar(e, msg);
-                if (e.site) link('Site', e.site, c);
+                const botao = el('button', celular(e) ? 'Chamar no WhatsApp' : 'Contatar', c);
+                const todos = celular(e) ? el('button', 'Ver todos os contatos', c) : null;
                 link('Mapa', 'https://www.google.com/maps/search/?' + new URLSearchParams({ api: 1, query: `${e.nome} ${e.endereco || ''}` }), c);
-                el('button', 'Copiar mensagem', c).onclick = () => navigator.clipboard.writeText(msg);
+                const copiar = el('button', 'Copiar mensagem', c);
+                copiar.onclick = () => navigator.clipboard.writeText(msg);
                 const s = el('select', '', c);
                 ['salvar como...', 'novo', 'contatado', 'respondeu', 'fechado', 'não contatar'].forEach(v => s.add(new Option(v)));
                 if (e.status) s.value = e.status;
+                const caixa = el('div', '', c);
+                const bloqueado = () => e.status === 'não contatar' && !alert('Essa empresa está como "não contatar".');
+                const abrir = () => bloqueado() || canais(e, caixa, msg, s);
+                if (todos) {
+                    todos.onclick = abrir;
+                    botao.onclick = () => { if (bloqueado()) return; window.open(zap('55' + numero(e), msg), '_blank'); marcar(e, s); };
+                } else botao.onclick = abrir;
                 s.onchange = async () => {
                     if (s.selectedIndex === 0) return;
                     const { place_id, nome, endereco, telefone, site, pais } = e;
@@ -144,7 +170,7 @@ Se fizer sentido, me diz o que vocês mais estão precisando hoje que eu monto u
                 };
             }
         }
-        const campos = ['pais', 'estado', 'tipo', 'area', 'nivel', 'contrato', 'modo'];
+        const campos = ['pais', 'local', 'estado', 'tipo', 'area', 'nivel', 'contrato', 'modo'];
         let atualizou = false;
         function atualizar() {
             const u = JSON.parse(localStorage.getItem('ultima') || 'null');
@@ -152,7 +178,7 @@ Se fizer sentido, me diz o que vocês mais estão precisando hoje que eu monto u
             atualizou = true;
             $('pais').value = u.filtros.pais;
             preencher();
-            campos.forEach(id => $(id).value = u.filtros[id]);
+            campos.forEach(id => $(id).value = u.filtros[id] ?? '');
             $('busca').requestSubmit($('btnVagas'));
         }
         function vagas(lista) {
@@ -185,7 +211,9 @@ Se fizer sentido, me diz o que vocês mais estão precisando hoje que eu monto u
             $('aviso').textContent = 'Buscando...'; $('lista').textContent = '';
             try {
                 const paises = pais === 'todos' ? ['br', 'us'] : [pais];
-                const listas = await Promise.all(paises.map(async p => (await api(rota, { pais: p, estado: $('estado').value, termo: $('tipo').value, area: $('area').value, nivel: $('nivel').value, contrato: $('contrato').value, modo: $('modo').value })).map(x => ({ ...x, pais: p }))));
+                const bairro = $('local').value.trim();
+                const onde = [bairro, $('estado').value].filter(x => x && !(bairro && x === 'Todos')).join(', ');
+                const listas = await Promise.all(paises.map(async p => (await api(rota, { pais: p, estado: onde, termo: $('tipo').value, area: $('area').value, nivel: $('nivel').value, contrato: $('contrato').value, modo: $('modo').value })).map(x => ({ ...x, pais: p }))));
                 const d = listas.flat();
                 if (rota === 'vagas') {
                     const filtros = Object.fromEntries(campos.map(id => [id, $(id).value]));
