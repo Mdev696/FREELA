@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="pt-BR">
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Radar de Oportunidades</title>
+    <link rel="stylesheet" href="estilo.css">
+</head>
+
+<body>
+    <header><strong>Max Ferreira · Radar de Oportunidades</strong>
+        <nav><a href="curriculo.html">Currículo</a><a href="#" id="sair" hidden>Sair</a></nav>
+    </header>
+    <main>
+        <form id="login" class="filtros">
+            <input id="email" type="email" placeholder="E-mail" required>
+            <input id="senha" type="password" placeholder="Senha" required>
+            <button>Entrar</button>
+        </form>
+        <div id="app" hidden>
+            <form id="busca" class="filtros">
+                <select id="pais">
+                    <option value="br">Brasil</option>
+                    <option value="us">Estados Unidos</option>
+                    <option value="todos">Todos os países</option>
+                </select>
+                <select id="estado"></select>
+                <select id="tipo"></select>
+                <input id="local" placeholder="Bairro ou cidade (opcional)">
+                <select id="area">
+                    <option value="dev">Desenvolvimento</option>
+                    <option value="ti">Suporte de TI</option>
+                    <option value="todos">Todas as áreas</option>
+                </select>
+                <select id="nivel" aria-label="Nível das vagas">
+                    <option value="todos">Todos os níveis (vagas)</option>
+                    <option value="junior" selected>Júnior</option>
+                    <option value="pleno">Pleno</option>
+                    <option value="senior">Sênior</option>
+                </select>
+                <select id="contrato">
+                    <option value="todos">Todos os contratos</option>
+                    <option value="clt">CLT</option>
+                    <option value="pj">PJ</option>
+                    <option value="freela">Freelancer</option>
+                </select>
+                <select id="modo">
+                    <option value="todos">Remoto, híbrido e presencial</option>
+                    <option value="remoto">Remoto</option>
+                    <option value="hibrido">Híbrido</option>
+                    <option value="presencial">Presencial</option>
+                </select>
+                <button value="empresas">Buscar empresas</button>
+                <button value="vagas" id="btnVagas">Buscar vagas</button>
+                <button type="button" id="meus">Meus contatos</button>
+            </form>
+            <label><input type="checkbox" id="semSite"> Só empresas sem site</label>
+        </div>
+        <p id="aviso"></p>
+        <div id="lista"></div>
+    </main>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+    <script>
+        const $ = id => document.getElementById(id);
+        const estados = {
+            br: 'Acre,Alagoas,Amapá,Amazonas,Bahia,Ceará,Distrito Federal,Espírito Santo,Goiás,Maranhão,Mato Grosso,Mato Grosso do Sul,Minas Gerais,Pará,Paraíba,Paraná,Pernambuco,Piauí,Rio de Janeiro,Rio Grande do Norte,Rio Grande do Sul,Rondônia,Roraima,Santa Catarina,São Paulo,Sergipe,Tocantins',
+            us: 'Alabama,Alaska,Arizona,Arkansas,California,Colorado,Connecticut,Delaware,Florida,Georgia,Hawaii,Idaho,Illinois,Indiana,Iowa,Kansas,Kentucky,Louisiana,Maine,Maryland,Massachusetts,Michigan,Minnesota,Mississippi,Missouri,Montana,Nebraska,Nevada,New Hampshire,New Jersey,New Mexico,New York,North Carolina,North Dakota,Ohio,Oklahoma,Oregon,Pennsylvania,Rhode Island,South Carolina,South Dakota,Tennessee,Texas,Utah,Vermont,Virginia,Washington,West Virginia,Wisconsin,Wyoming'
+        };
+        const tipos = {
+            br: ['barbearia', 'mercado', 'clínica', 'restaurante', 'escola', 'escritório de contabilidade', 'imobiliária', 'startup'],
+            us: ['barber shop', 'grocery store', 'clinic', 'restaurant', 'school', 'accounting firm', 'real estate agency', 'startup']
+        };
+        let db, itens = [];
+        function el(tag, texto, pai) { const e = document.createElement(tag); e.textContent = texto || ''; pai.append(e); return e; }
+        function link(texto, href, pai) { const a = el('a', texto, pai); a.href = href; a.target = '_blank'; a.rel = 'noopener'; }
+        function preencher() {
+            const p = $('pais').value;
+            $('estado').replaceChildren(new Option('Todos'), ...(p === 'todos' ? [] : estados[p].split(',').map(n => new Option(n))));
+            $('tipo').replaceChildren(new Option('Todos'), ...(p === 'todos' ? [] : tipos[p].map(n => new Option(n))));
+        }
+        async function api(rota, params) {
+            const { data } = await db.auth.getSession();
+            const r = await fetch(`/api/${rota}?` + new URLSearchParams(params), { headers: { Authorization: `Bearer ${data.session.access_token}` } });
+            const d = await r.json();
+            if (!r.ok) throw new Error(d.erro);
+            return d;
+        }
+        async function marcar(e, seletor) {
+            if (e.status && e.status !== 'novo') return;
+            const { place_id, nome, endereco, telefone, site, pais } = e;
+            const { error } = await db.from('contatos').upsert({ place_id, nome, endereco, telefone, site, pais, status: 'contatado' }, { onConflict: 'user_id,place_id' });
+            if (error) return alert('Não salvou: ' + error.message);
+            e.status = seletor.value = 'contatado';
+        }
+        function numero(e) {
+            const d = (e.telefone || '').replace(/\D/g, '');
+            return e.pais === 'us' ? d : d.replace(/^55(?=\d{10,11}$)/, '');
+        }
+        const celular = e => e.pais !== 'us' && numero(e).length === 11 && numero(e)[2] === '9';
+        const zap = (n, msg) => `https://wa.me/${n}?text=${encodeURIComponent(msg)}`;
+        async function canais(e, caixa, msg, seletor) {
+            caixa.textContent = 'Procurando contatos...';
+            let c = {};
+            if (e.site) try { c = await api('contato', { site: e.site }); } catch { }
+            caixa.textContent = '';
+            const n = numero(e);
+            const assunto = encodeURIComponent(e.pais === 'us' ? 'Proposal' : 'Proposta');
+            const lista = [];
+            if (celular(e)) lista.push(['WhatsApp', zap('55' + n, msg)]);
+            else if (e.pais !== 'us' && n.length === 10 && /[2-5]/.test(n[2])) lista.push(['WhatsApp (testar fixo)', zap('55' + n, msg)]);
+            if (c.whatsapp) lista.push(['WhatsApp do site', zap(c.whatsapp, msg)]);
+            if (c.email) lista.push(['E-mail: ' + c.email, `mailto:${c.email}?subject=${assunto}&body=${encodeURIComponent(msg)}`],
+                ['Teams (se tiver conta)', `https://teams.microsoft.com/l/chat/0/0?users=${encodeURIComponent(c.email)}&message=${encodeURIComponent(msg)}`]);
+            if (e.telefone) lista.push(['Ligar: ' + e.telefone, 'tel:' + e.telefone.replace(/[^\d+]/g, '')]);
+            for (const [nome, url] of Object.entries(c.redes || {})) if (url) lista.push([nome, 'https://' + url]);
+            if (e.site) lista.push(['Site', e.site]);
+            if (!lista.length) caixa.textContent = 'Nenhum meio de contato encontrado.';
+            for (const [nome, url] of lista) {
+                link(nome, url, caixa);
+                if (nome !== 'Site') caixa.lastChild.addEventListener('click', () => marcar(e, seletor));
+            }
+        }
+        function mensagem(e) {
+            if (e.pais === 'us') return `Hello! I'm Max. I build websites and systems, organize spreadsheets and provide tech support. May I send ${e.nome} a proposal?
+
+I can help you:
+• Create simple tools to manage inventory, records and tasks;
+• Organize spreadsheets and turn them into easy-to-read reports;
+• Fix computer, system and internet problems.
+
+If this makes sense, tell me what you need most today and I'll put together a proposal!`;
+            return `Olá! Sou o Max, trabalho com criação de sites/sistemas, organização de planilhas e suporte técnico. Posso enviar uma proposta para a ${e.nome}?
+
+Consigo ajudar vocês a:
+• Criar ferramentas simples para controlar estoque, cadastros e tarefas;
+• Organizar planilhas e transformar em relatórios fáceis de acompanhar;
+• Resolver problemas no computador, nos sistemas e na internet.
+
+Se fizer sentido, me diz o que vocês mais estão precisando hoje que eu monto uma proposta certinha!`;
+        }
+        function empresas(lista) {
+            $('lista').textContent = '';
+            const f = lista.filter(e => !$('semSite').checked || !e.site);
+            $('aviso').textContent = `${f.length} empresa(s)`;
+            for (const e of f) {
+                const c = el('article', '', $('lista'));
+                el('h2', e.nome, c); el('div', e.endereco, c); el('div', e.telefone || 'Sem telefone', c);
+                const msg = mensagem(e);
+                const botao = el('button', celular(e) ? 'Chamar no WhatsApp' : 'Contatar', c);
+                const todos = celular(e) ? el('button', 'Ver todos os contatos', c) : null;
+                link('Mapa', 'https://www.google.com/maps/search/?' + new URLSearchParams({ api: 1, query: `${e.nome} ${e.endereco || ''}` }), c);
+                const copiar = el('button', 'Copiar mensagem', c);
+                copiar.onclick = () => navigator.clipboard.writeText(msg);
+                const s = el('select', '', c);
+                ['salvar como...', 'novo', 'contatado', 'respondeu', 'fechado', 'não contatar'].forEach(v => s.add(new Option(v)));
+                if (e.status) s.value = e.status;
+                const caixa = el('div', '', c);
+                const bloqueado = () => e.status === 'não contatar' && !alert('Essa empresa está como "não contatar".');
+                const abrir = () => bloqueado() || canais(e, caixa, msg, s);
+                if (todos) {
+                    todos.onclick = abrir;
+                    botao.onclick = () => { if (bloqueado()) return; window.open(zap('55' + numero(e), msg), '_blank'); marcar(e, s); };
+                } else botao.onclick = abrir;
+                s.onchange = async () => {
+                    if (s.selectedIndex === 0) return;
+                    const { place_id, nome, endereco, telefone, site, pais } = e;
+                    const { error } = await db.from('contatos').upsert({ place_id, nome, endereco, telefone, site, pais, status: s.value }, { onConflict: 'user_id,place_id' });
+                    if (error) alert(error.message); else e.status = s.value;
+                };
+            }
+        }
+        const campos = ['pais', 'local', 'estado', 'tipo', 'area', 'nivel', 'contrato', 'modo'];
+        let atualizou = false;
+        function atualizar() {
+            const u = JSON.parse(localStorage.getItem('ultima') || 'null');
+            if (atualizou || !u || Date.now() - u.quando < 86400000) return;
+            atualizou = true;
+            $('pais').value = u.filtros.pais;
+            preencher();
+            campos.forEach(id => $(id).value = u.filtros[id] ?? '');
+            $('busca').requestSubmit($('btnVagas'));
+        }
+        function vagas(lista) {
+            const vistas = JSON.parse(localStorage.getItem('vistas') || '[]');
+            $('lista').textContent = '';
+            const chave = v => `${v.titulo}|${v.empresa}`;
+            $('aviso').textContent = `${lista.length} vaga(s), consultadas em ${new Date().toLocaleString('pt-BR')}`;
+            localStorage.setItem('vistas', JSON.stringify([...new Set([...lista.map(chave), ...vistas])].slice(0, 500)));
+            for (const v of lista) {
+                const c = el('article', '', $('lista'));
+                el('h2', (vistas.includes(chave(v)) ? '' : 'NOVA · ') + v.titulo, c);
+                el('div', [v.empresa, v.local, v.tipo, v.quando || 'data não informada'].filter(Boolean).join(', '), c);
+                el('p', v.texto, c).style.whiteSpace = 'pre-line';
+                if (v.link) link('Candidatar-se', v.link, c);
+            }
+        }
+        function sessao(s) { $('login').hidden = !!s; $('app').hidden = $('sair').hidden = !s; if (!s) { $('lista').textContent = ''; $('aviso').textContent = ''; } }
+        $('pais').onchange = preencher;
+        $('semSite').onchange = () => empresas(itens);
+        $('login').onsubmit = async ev => {
+            ev.preventDefault();
+            const { error } = await db.auth.signInWithPassword({ email: $('email').value, password: $('senha').value });
+            $('aviso').textContent = error ? 'E-mail ou senha incorretos.' : '';
+        };
+        $('sair').onclick = ev => { ev.preventDefault(); db.auth.signOut(); };
+        $('busca').onsubmit = async ev => {
+            ev.preventDefault();
+            const rota = ev.submitter.value === 'vagas' ? 'vagas' : 'buscar';
+            const pais = $('pais').value;
+            $('aviso').textContent = 'Buscando...'; $('lista').textContent = '';
+            try {
+                const paises = pais === 'todos' ? ['br', 'us'] : [pais];
+                const listas = await Promise.all(paises.map(async p => (await api(rota, { pais: p, estado: [$('local').value.trim(), $('estado').value].filter(x => x && !($('local').value.trim() && x === 'Todos')).join(', '), termo: $('tipo').value, area: $('area').value, nivel: $('nivel').value, contrato: $('contrato').value, modo: $('modo').value })).map(x => ({ ...x, pais: p }))));
+                const d = listas.flat();
+                if (rota === 'vagas') {
+                    const filtros = Object.fromEntries(campos.map(id => [id, $(id).value]));
+                    localStorage.setItem('ultima', JSON.stringify({ filtros, quando: Date.now() }));
+                    return vagas(d);
+                }
+                const salvos = await db.from('contatos').select('place_id,status');
+                const status = Object.fromEntries((salvos.data || []).map(x => [x.place_id, x.status]));
+                itens = d.map(e => ({ ...e, status: status[e.place_id] }));
+                empresas(itens);
+            } catch (e) { $('aviso').textContent = e.message; }
+        };
+        $('meus').onclick = async () => {
+            const { data, error } = await db.from('contatos').select('*').order('criado_em', { ascending: false });
+            if (error) return $('aviso').textContent = error.message;
+            itens = data; empresas(itens);
+        };
+        preencher();
+        fetch('/api/config').then(r => r.json()).then(c => {
+            db = supabase.createClient(c.url, c.key);
+            db.auth.onAuthStateChange((_, s) => { sessao(s); if (s) setTimeout(atualizar); });
+        }).catch(() => $('aviso').textContent = 'Confira as variáveis do Supabase na Vercel.');
+        // Estágio, menu e modo enfermagem
+        $('contrato').add(new Option('Estágio', 'estagio'));
+        for (const [nome, url] of [['Enfermagem', 'enfer.html'], ['Concursos', 'concurso.html'], ['TI', 'index.html']])
+            el('a', nome, document.querySelector('nav')).href = url;
+
+        if (location.pathname.includes('enfer')) {
+            document.title = 'Radar Enfermagem';
+            document.querySelector('header strong').textContent = 'Radar de Oportunidades · Enfermagem';
+            $('area').replaceChildren(new Option('Enfermeiro', 'enf'), new Option('Técnico de enfermagem', 'tecenf'), new Option('Cuidador / home care', 'cuidador'));
+            $('nivel').value = 'todos';
+            tipos.br = ['hospital', 'clínica', 'casa de repouso', 'home care', 'laboratório'];
+            tipos.us = ['hospital', 'clinic', 'nursing home', 'home care agency', 'laboratory'];
+            const lista = () => { preencher(); if ($('tipo').length > 1) $('tipo').remove(0); };
+            $('pais').onchange = lista;
+            lista();
+            mensagem = e => e.pais === 'us'
+                ? `Hello! I work in nursing and I'm looking for opportunities. May I send my resume to ${e.nome}?`
+                : `Olá! Sou da área de enfermagem e estou buscando oportunidades e plantões. Posso enviar meu currículo para a ${e.nome}?`;
+            atualizou = true;
+            const buscar = $('busca').onsubmit;
+            $('busca').onsubmit = async ev => {
+                const antes = localStorage.getItem('ultima');
+                await buscar(ev);
+                antes ? localStorage.setItem('ultima', antes) : localStorage.removeItem('ultima');
+            };
+        }
+    </script>
+</body>
+
+</html>
