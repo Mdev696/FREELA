@@ -1,20 +1,21 @@
 const { serp, rota } = require('./_serp');
+const cargos = {
+    dev: ['desenvolvedor full stack', 'full stack developer'],
+    ti: ['técnico de suporte N1', 'IT support technician'],
+    enf: ['enfermeiro', 'registered nurse'],
+    tecenf: ['técnico de enfermagem', 'nursing assistant'],
+    cuidador: ['cuidador home care', 'home caregiver']
+};
 module.exports = rota(async ({ area, estado, pais, nivel, contrato, modo }) => {
-    const us = pais === 'us';
-    const extra = [
-        { freela: us ? 'freelance contract' : 'freelancer', clt: us ? 'full time' : 'CLT' }[contrato],
-        { remoto: us ? 'remote' : 'remoto', hibrido: us ? 'hybrid' : 'híbrido', presencial: us ? 'on-site' : 'presencial' }[modo]
-    ].filter(Boolean).join(' ');
+    const us = pais === 'us', i = us ? 1 : 0;
+    const palavra = (mapa, chave) => mapa[chave]?.[i] || '';
+    const tipo = palavra({ freela: ['freelancer', 'freelance'], clt: ['CLT', 'full time'], pj: ['PJ', 'contractor'], estagio: ['estágio', 'internship'] }, contrato);
+    const local = palavra({ remoto: ['remoto', 'remote'], hibrido: ['híbrido', 'hybrid'], presencial: ['presencial', 'on-site'] }, modo);
+    const n = contrato === 'estagio' ? '' : palavra({ junior: ['júnior', 'junior'], pleno: ['pleno', 'mid level'], senior: ['sênior', 'senior'] }, nivel);
     const onde = estado === 'Todos' ? (us ? 'USA' : 'Brasil') : estado;
-    const niveis = { junior: us ? 'junior' : 'júnior', pleno: us ? 'mid level' : 'pleno', senior: us ? 'senior' : 'sênior' };
-    const n = niveis[nivel] || '';
-    const cargos = {
-        dev: us ? 'full stack developer' : 'desenvolvedor full stack',
-        ti: us ? 'IT support technician' : 'técnico de suporte N1'
-    };
-    const areas = area === 'todos' ? ['dev', 'ti'] : [area];
+    const areas = area === 'todos' ? ['dev', 'ti'] : [cargos[area] ? area : 'dev'];
     const listas = await Promise.all(areas.map(async x => {
-        const d = await serp({ engine: 'google_jobs', q: `${cargos[x]} ${n} ${extra} ${onde}`, gl: us ? 'us' : 'br', hl: us ? 'en' : 'pt-br' });
+        const d = await serp({ engine: 'google_jobs', q: `${cargos[x][i]} ${n} ${tipo} ${local} ${onde}`, gl: us ? 'us' : 'br', hl: us ? 'en' : 'pt-br' });
         return d.jobs_results || [];
     }));
     return listas.flat().map(v => ({

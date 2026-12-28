@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="pt-BR">
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Concursos</title>
+    <link rel="stylesheet" href="estilo.css">
+</head>
+
+<body>
+    <header><strong>Concursos abertos</strong>
+        <nav><a href="index.html">TI</a><a href="enfer.html">Enfermagem</a></nav>
+    </header>
+    <main>
+        <form id="busca" class="filtros">
+            <select id="area">
+                <option value="ti">Tecnologia</option>
+                <option value="enf">Enfermagem</option>
+            </select>
+            <input id="estado" value="Rio de Janeiro" placeholder="Estado ou cidade" required>
+            <button>Buscar concursos</button>
+        </form>
+        <p id="aviso"></p>
+        <div id="lista"></div>
+    </main>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+    <script>
+        const $ = id => document.getElementById(id);
+        function el(tag, texto, pai) { const e = document.createElement(tag); e.textContent = texto || ''; pai.append(e); return e; }
+        $('busca').onsubmit = async ev => {
+            ev.preventDefault();
+            $('aviso').textContent = 'Buscando...'; $('lista').textContent = '';
+            try {
+                const c = await (await fetch('/api/config')).json();
+                const { data } = await supabase.createClient(c.url, c.key).auth.getSession();
+                if (!data.session) throw new Error('Faça login primeiro na página de TI e volte aqui.');
+                const r = await fetch('/api/concurso?' + new URLSearchParams({ area: $('area').value, estado: $('estado').value }),
+                    { headers: { Authorization: `Bearer ${data.session.access_token}` } });
+                const d = await r.json();
+                if (!r.ok) throw new Error(d.erro);
+                $('aviso').textContent = `${d.length} resultado(s) do último mês. Confirme o prazo no edital.`;
+                for (const x of d) {
+                    const a = el('article', '', $('lista'));
+                    el('h2', x.titulo, a); el('div', [x.fonte, x.data].filter(Boolean).join(', '), a); el('p', x.resumo, a);
+                    const l = el('a', 'Abrir página', a); l.href = x.link; l.target = '_blank'; l.rel = 'noopener';
+                }
+            } catch (e) { $('aviso').textContent = e.message; }
+        };
+    </script>
+</body>
+
+</html>

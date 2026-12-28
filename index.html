@@ -236,6 +236,33 @@ Se fizer sentido, me diz o que vocês mais estão precisando hoje que eu monto u
             db = supabase.createClient(c.url, c.key);
             db.auth.onAuthStateChange((_, s) => { sessao(s); if (s) setTimeout(atualizar); });
         }).catch(() => $('aviso').textContent = 'Confira as variáveis do Supabase na Vercel.');
+
+        // Estágio, menu e modo enfermagem
+        $('contrato').add(new Option('Estágio', 'estagio'));
+        for (const [nome, url] of [['Enfermagem', 'enfer.html'], ['Concursos', 'concurso.html'], ['TI', 'index.html']])
+            el('a', nome, document.querySelector('nav')).href = url;
+
+        if (location.pathname.includes('enfer')) {
+            document.title = 'Radar Enfermagem';
+            document.querySelector('header strong').textContent = 'Radar de Oportunidades · Enfermagem';
+            $('area').replaceChildren(new Option('Enfermeiro', 'enf'), new Option('Técnico de enfermagem', 'tecenf'), new Option('Cuidador / home care', 'cuidador'));
+            $('nivel').value = 'todos';
+            tipos.br = ['hospital', 'clínica', 'casa de repouso', 'home care', 'laboratório'];
+            tipos.us = ['hospital', 'clinic', 'nursing home', 'home care agency', 'laboratory'];
+            const lista = () => { preencher(); if ($('tipo').length > 1) $('tipo').remove(0); };
+            $('pais').onchange = lista;
+            lista();
+            mensagem = e => e.pais === 'us'
+                ? `Hello! I work in nursing and I'm looking for opportunities. May I send my resume to ${e.nome}?`
+                : `Olá! Sou da área de enfermagem e estou buscando oportunidades e plantões. Posso enviar meu currículo para a ${e.nome}?`;
+            atualizou = true;
+            const buscar = $('busca').onsubmit;
+            $('busca').onsubmit = async ev => {
+                const antes = localStorage.getItem('ultima');
+                await buscar(ev);
+                antes ? localStorage.setItem('ultima', antes) : localStorage.removeItem('ultima');
+            };
+        }
     </script>
 </body>
 
